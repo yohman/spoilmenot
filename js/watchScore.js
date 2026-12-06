@@ -46,11 +46,20 @@ window.WatchScore = (() => {
     return result;
   }
 
+  function soccerClock(value) {
+    const text=String(value||''),added=text.match(/(\d+)\s*['’′]?\s*\+\s*(\d+)/),plain=text.match(/\d+/);
+    const base=Number((added||plain)?.[added?1:0]);
+    return {minute:plain?base+(added?Number(added[2]):0):null,base,stoppage:!!added};
+  }
+
   function scoreTimeline(game) {
     const homeId = String(game.homeId || ''), awayId = String(game.awayId || '');
     let home = 0, away = 0;
-    return (game.events || []).filter(event => event.type === 'goal' && Number.isFinite(event.minute))
-      .sort((a, b) => a.minute - b.minute).map(event => {
+    return (game.events || []).filter(event => event.type === 'goal').map(event=>{
+      const clock=soccerClock(event.clock),minute=clock.minute??event.minute;
+      return {...event,minute,stoppage:event.stoppage||clock.stoppage,phase:Number(event.period?.number||event.period)||(clock.base<=45||minute<=45?1:2)};
+    }).filter(event=>Number.isFinite(event.minute))
+      .sort((a, b) => a.phase-b.phase || a.minute - b.minute).map(event => {
         const before = { home, away };
         const suppliedHome = Number(event.homeScore), suppliedAway = Number(event.awayScore);
         if (Number.isFinite(suppliedHome) && Number.isFinite(suppliedAway) && (suppliedHome || suppliedAway)) {
@@ -161,6 +170,32 @@ window.WatchScore = (() => {
     const shotsOnTarget = (statistics(game).home.shotsOnTarget || 0) + (statistics(game).away.shotsOnTarget || 0);
     if (shotsOnTarget >= 12 && balanced(statistics(game).home.shotsOnTarget, statistics(game).away.shotsOnTarget) >= 0.7) drama += 14;
     return { score: clamp(drama), leadChanges, equalizers, comebackWinner };
+  }
+
+  // Match-defining recoveries must survive averaging with quiet earlier play.
+  // Derive these from the scoring sequence, never team names or final margin alone.
+  function comebackStory(game,timeline) {
+    const result={floor:0,reason:null,deficit:0};
+    const final=timeline.at(-1)?.after;
+    if(!final||final.home!==Number(game.homeScore)||final.away!==Number(game.awayScore))return result;
+    for(const side of ['home','away']){
+      const other=side==='home'?'away':'home';
+      let deepest=0,deficitMinute=0;
+      for(const goal of timeline){
+        const deficit=goal.after[other]-goal.after[side];
+        if(deficit>deepest){deepest=deficit;deficitMinute=goal.minute;}
+        if(deepest<2||goal.after[side]!==goal.after[other]||goal.before[side]>=goal.before[other]||final[side]<final[other])continue;
+        const late=goal.phase===2&&goal.minute>=86,rapid=goal.minute-deficitMinute<=20;
+        const floor=(deepest>=3?90:final[side]>final[other]?90:82)+(late?4:0)+(deepest>=3&&rapid?2:0);
+        if(floor>result.floor)Object.assign(result,{floor,deficit:deepest,reason:`${deepest}-goal comeback${final[side]===final[other]?' to draw':' win'}${late?' with a late equalizer':''}`});
+      }
+      const regulation=timeline.filter(goal=>goal.phase<=2&&goal.minute<=90).at(-1)?.after||{home:0,away:0};
+      const lateGoals=timeline.filter(goal=>goal.phase===2&&goal.minute>90&&goal.after[side]>goal.before[side]);
+      if(regulation[side]<regulation[other]&&final[side]>final[other]&&lateGoals.length>=2){
+        Object.assign(result,{floor:Math.max(result.floor,96),deficit:Math.max(result.deficit,regulation[other]-regulation[side]),reason:'Stoppage-time turnaround: trailing at 90 minutes to victory'});
+      }
+    }
+    return result;
   }
 
   // A side that climbs back from two down has created a distinct match story.
@@ -327,25 +362,26 @@ window.WatchScore = (() => {
     const stats = statistics(game), timeline = scoreTimeline(game);
     const drama = dramaScore(game, timeline), competitiveness = competitivenessScore(game, timeline, stats);
     const context = contextScore(game), action = actionScore(game, stats), comebackDenial = comebackDenialBonus(game, timeline), upset = upsetScore(game), rivalry = rivalryScore(game, stats);
-    const spectacle = spectacleScore(game, stats, timeline);
+    const spectacle = spectacleScore(game, stats, timeline),comeback=comebackStory(game,timeline);
     const baseScore = combine([
       { value: action, weight: WEIGHTS.action }, { value: drama.score, weight: WEIGHTS.drama },
       { value: competitiveness, weight: WEIGHTS.competitiveness }, { value: context, weight: WEIGHTS.surpriseContext }
     ]);
     // A team overturning a two-goal deficit to win is a distinctive match arc.
     const narrativeScore = baseScore + (drama.comebackWinner ? 14 : 0) + comebackDenial.score + rivalry.score;
-    const watchScore = round(Math.max(narrativeScore, spectacle.score, upset?.score || 0));
+    const watchScore = round(Math.max(narrativeScore, spectacle.score, upset?.score || 0,comeback.floor));
     return {
       watchScore, action: round(action), drama: round(drama.score), competitiveness: round(competitiveness),
       // Kept as a compatibility alias for older UI code.
       exceptional: round(competitiveness), surpriseContext: context === null ? null : round(context),
       available: ['action', 'drama', 'competitiveness', ...(context === null ? [] : ['surpriseContext'])],
-      diagnostics: { goals: timeline.length, leadChanges: drama.leadChanges, equalizers: drama.equalizers, comebackWinner: drama.comebackWinner, comebackDenial, upset, rivalry, spectacle, stats }
+      diagnostics: { goals: timeline.length, leadChanges: drama.leadChanges, equalizers: drama.equalizers, comebackWinner: drama.comebackWinner, comebackDenial, comeback, upset, rivalry, spectacle, stats }
     };
   }
 
   function reasons(game, result = score(game)) {
     const timeline = scoreTimeline(game), reasons = [];
+    if(result?.diagnostics?.comeback?.reason)reasons.push(result.diagnostics.comeback.reason);
     if (result?.diagnostics?.leadChanges) reasons.push('Lead changed hands');
     if (result?.diagnostics?.equalizers) reasons.push('An equalizer changed the match');
     if (result?.diagnostics?.comebackDenial?.completed && result.diagnostics.comebackDenial.underdog) reasons.push('Two-goal underdog comeback');
@@ -394,5 +430,5 @@ window.WatchScore = (() => {
     return rows;
   }
 
-  return { score, reasons, validate, statistics, weights: WEIGHTS };
+  return { score, reasons, validate, statistics, soccerClock, weights: WEIGHTS };
 })();

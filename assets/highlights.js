@@ -1,6 +1,6 @@
 window.SpoilHighlights = {
   "version": 1,
-  "generatedAt": "2026-12-18T22:27:51.726Z",
+  "generatedAt": "2026-12-20T20:58:57.199Z",
   "highlights": {
     "nba:401910004": {
       "url": "https://www.youtube.com/watch?v=y1xu9HT92HM",
@@ -28,6 +28,15 @@ window.SpoilHighlights = {
       "sourceTier": "official",
       "publishedAt": "2026-12-18T00:00:00.000Z",
       "discoveredAt": "2026-12-18T22:27:51.726Z"
+    },
+    "nba:401910118": {
+      "url": "https://www.youtube.com/watch?v=9arHN5LJmqk",
+      "title": "CLIPPERS at HORNETS | FULL GAME HIGHLIGHTS | December 16, 2026",
+      "durationSeconds": 919,
+      "source": "NBA",
+      "sourceTier": "official",
+      "publishedAt": "2026-12-17T00:00:00.000Z",
+      "discoveredAt": "2026-12-20T20:58:57.199Z"
     }
   }
 };
